@@ -14,6 +14,8 @@ entirely in the browser. **No build step, no backend, no framework.**
 [![Deploy](https://img.shields.io/badge/deploy-Pages_·_Cloudflare_·_anywhere-F38020?logo=cloudflare&logoColor=white)](#-deploy-anywhere)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
+**[▶ Live demo](https://xfznprojects.github.io/ParkScout/)**
+
 <img src="docs/screenshots/tour.jpg" alt="Optimized full-park tour with numbered stops" width="270" />&nbsp;&nbsp;
 <img src="docs/screenshots/poi-sheet.jpg" alt="Point-of-interest sheet with photo and distance" width="270" />
 
