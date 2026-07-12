@@ -1,0 +1,12 @@
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Cloudflare
+.wrangler/
+.dev.vars
+
+# Editors
+.idea/
+.vscode/

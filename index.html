@@ -1,0 +1,1934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ParkScout — Interactive Park Map</title>
+  <meta name="description" content="ParkScout is a self-contained interactive park map: points of interest, on-path walking routes and an optimized full-park tour. No build step, no backend." />
+  <meta name="theme-color" content="#123f32" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧭</text></svg>" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+<style>
+    :root {
+      --panel-open-dur: 400ms;
+      --panel-close-dur: 350ms;
+      --panel-translate-y: 100px;
+      --panel-blur: 2px;
+      --panel-ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --stagger-dur: 500ms;
+      --stagger-distance: 12px;
+      --stagger-stagger: 40ms;
+      --stagger-blur: 3px;
+      --stagger-ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --modal-open-dur: 250ms;
+      --modal-close-dur: 150ms;
+      --modal-scale: 0.96;
+      --modal-scale-close: 0.96;
+      --modal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --icon-swap-dur: 250ms;
+      --icon-swap-blur: 2px;
+      --icon-swap-start-scale: 0.25;
+      --icon-swap-ease: ease-in-out;
+    }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: #d0f0c0;
+      font-family: 'Arial', sans-serif;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+    .status-overlay {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 12px 16px;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      z-index: 1000;
+      font-size: 13px;
+      max-width: 250px;
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.2);
+      transition: all 0.3s ease;
+      transform: translateX(100%);
+      opacity: 0;
+      cursor: pointer; /* Allow closing by clicking */
+    }
+    .status-overlay.show {
+      transform: translateX(0);
+      opacity: 1;
+    }
+    .status-overlay.error {
+      background: rgba(255, 59, 48, 0.95);
+      color: white;
+      border: 1px solid rgba(255, 59, 48, 0.3);
+    }
+    .status-overlay.success {
+      background: rgba(52, 199, 89, 0.95);
+      color: white;
+      border: 1px solid rgba(52, 199, 89, 0.3);
+    }
+    .location-button,
+    .tour-button {
+      position: absolute;
+      right: 30px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      border-radius: 16px;
+      width: 52px;
+      height: 52px;
+      cursor: pointer;
+      z-index: 1000;
+      transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .location-button {
+      bottom: 30px;
+      background: #123f32;
+      box-shadow: 0 8px 24px rgba(18, 63, 50, 0.24), 0 2px 6px rgba(18, 63, 50, 0.16);
+      color: white;
+    }
+    .tour-button {
+      bottom: 94px;
+      background: rgba(250, 252, 251, 0.97);
+      box-shadow: 0 7px 20px rgba(18, 63, 50, 0.2), 0 2px 5px rgba(18, 63, 50, 0.12);
+      color: #315e4f;
+    }
+    .location-button svg,
+    .tour-button svg {
+      width: 23px;
+      height: 23px;
+    }
+    .location-button .location-spinner {
+      animation: locationSpin 900ms linear infinite;
+    }
+    .location-button:hover,
+    .tour-button.is-active {
+      transform: translateY(-2px);
+      background: #0c3429;
+      color: white;
+      box-shadow: 0 12px 28px rgba(18, 63, 50, 0.3), 0 3px 8px rgba(18, 63, 50, 0.18);
+    }
+    .tour-button:hover {
+      transform: translateY(-2px);
+      background: #ffffff;
+      box-shadow: 0 10px 25px rgba(18, 63, 50, 0.25), 0 3px 7px rgba(18, 63, 50, 0.14);
+    }
+    .location-button:active,
+    .tour-button:active {
+      transform: scale(0.96);
+    }
+    .location-button.loading {
+      animation: pulse 2s infinite;
+    }
+    .route-banner {
+      position: absolute;
+      left: 14px;
+      right: 94px;
+      bottom: calc(18px + env(safe-area-inset-bottom));
+      z-index: 1100;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 44px;
+      gap: 10px;
+      align-items: center;
+      box-sizing: border-box;
+      max-width: 430px;
+      padding: 10px 10px 10px 14px;
+      background: rgba(250, 252, 251, 0.97);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      border-radius: 18px;
+      box-shadow: 0 9px 28px rgba(20, 54, 43, 0.22);
+      color: #173f33;
+      opacity: 0;
+      transform: translateY(14px);
+      transition:
+        opacity 250ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+    .route-banner.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .route-banner-title {
+      margin: 0 0 2px;
+      overflow: hidden;
+      color: #173f33;
+      font-size: 13px;
+      font-weight: 700;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .route-banner-meta {
+      margin: 0;
+      color: #6b8178;
+      font-size: 11px;
+    }
+    .route-stop {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #edf3f0;
+      border: 0;
+      border-radius: 14px;
+      color: #31594c;
+      cursor: pointer;
+    }
+    .route-stop svg {
+      width: 19px;
+      height: 19px;
+    }
+    .tour-stop-marker {
+      display: grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      box-sizing: border-box;
+      background: #ffffff;
+      border: 2px solid #147a5a;
+      border-radius: 50%;
+      box-shadow: 0 3px 9px rgba(18, 63, 50, 0.25);
+      color: #145c47;
+      font-size: 10px;
+      font-weight: 800;
+    }
+    .permission-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      box-sizing: border-box;
+      padding: max(18px, env(safe-area-inset-top)) 18px max(18px, env(safe-area-inset-bottom));
+      background:
+        linear-gradient(180deg, rgba(16, 46, 36, 0.24), rgba(16, 46, 36, 0.52)),
+        rgba(18, 63, 50, 0.12);
+      backdrop-filter: blur(7px) saturate(0.85);
+      z-index: 2000;
+    }
+    .permission-dialog {
+      box-sizing: border-box;
+      width: min(100%, 410px);
+      max-height: 100%;
+      padding: 12px;
+      background: rgba(250, 252, 251, 0.98);
+      border: 1px solid rgba(255, 255, 255, 0.84);
+      border-radius: 28px;
+      box-shadow: 0 24px 70px rgba(11, 43, 33, 0.3), 0 4px 14px rgba(11, 43, 33, 0.12);
+      color: #173f33;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .permission-dialog::-webkit-scrollbar {
+      display: none;
+    }
+    .permission-visual {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-height: 154px;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 18% 23%, rgba(255, 255, 255, 0.8) 0 3px, transparent 4px),
+        radial-gradient(circle at 80% 72%, rgba(255, 255, 255, 0.7) 0 4px, transparent 5px),
+        linear-gradient(145deg, #dceee4, #badbc8);
+      border-radius: 20px;
+    }
+    .permission-visual::before,
+    .permission-visual::after {
+      content: "";
+      position: absolute;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.4);
+      transform: rotate(-16deg);
+    }
+    .permission-visual::before {
+      width: 230px;
+      height: 38px;
+      left: -28px;
+      bottom: 12px;
+    }
+    .permission-visual::after {
+      width: 180px;
+      height: 25px;
+      right: -46px;
+      top: 20px;
+    }
+    .permission-map-mark {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      place-items: center;
+      width: 66px;
+      height: 66px;
+      background: #ffffff;
+      border: 1px solid rgba(18, 63, 50, 0.08);
+      border-radius: 22px;
+      box-shadow: 0 12px 28px rgba(18, 63, 50, 0.18);
+      color: #147a5a;
+    }
+    .permission-map-mark svg {
+      width: 34px;
+      height: 34px;
+    }
+    .permission-visual-label {
+      position: absolute;
+      z-index: 1;
+      right: 12px;
+      bottom: 12px;
+      padding: 7px 10px;
+      background: rgba(255, 255, 255, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      border-radius: 999px;
+      color: #315e4f;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .permission-copy {
+      padding: 24px 10px 12px;
+    }
+    .permission-eyebrow {
+      margin: 0 0 8px;
+      color: #147a5a;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .permission-dialog h1 {
+      margin: 0;
+      color: #173f33;
+      font-size: clamp(27px, 8vw, 34px);
+      line-height: 1.04;
+      letter-spacing: -0.04em;
+    }
+    .permission-intro {
+      margin: 13px 0 0;
+      color: #5f766d;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .permission-features,
+    .permission-features.t-stagger-line {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+      margin: 20px 0 0;
+    }
+    .permission-feature {
+      display: grid;
+      gap: 7px;
+      align-content: start;
+      min-height: 62px;
+      padding: 10px 8px;
+      background: #edf4f0;
+      border-radius: 13px;
+      color: #315e4f;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .permission-feature svg {
+      width: 18px;
+      height: 18px;
+      color: #147a5a;
+    }
+    .permission-buttons,
+    .permission-buttons.t-stagger-line {
+      display: grid;
+      gap: 9px;
+      margin-top: 18px;
+    }
+    .permission-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 50px;
+      padding: 0 18px;
+      border: none;
+      border-radius: 15px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 750;
+      transition: transform 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .permission-btn svg {
+      width: 18px;
+      height: 18px;
+    }
+    .permission-btn-primary {
+      background: #123f32;
+      color: white;
+      box-shadow: 0 8px 20px rgba(18, 63, 50, 0.22);
+    }
+    .permission-btn-primary:hover {
+      transform: translateY(-2px);
+      background: #0c3429;
+      box-shadow: 0 11px 24px rgba(18, 63, 50, 0.27);
+    }
+    .permission-btn-secondary {
+      background: transparent;
+      color: #41675a;
+    }
+    .permission-btn-secondary:hover {
+      background: #edf4f0;
+    }
+    .permission-btn:active {
+      transform: scale(0.98);
+    }
+    .permission-btn:disabled {
+      background: #dce7e1;
+      box-shadow: none;
+      color: #71877e;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .permission-privacy,
+    .permission-privacy.t-stagger-line {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      margin: 13px 0 0;
+      color: #82958e;
+      font-size: 10px;
+      line-height: 1.3;
+    }
+    .permission-privacy svg {
+      width: 13px;
+      height: 13px;
+      flex: 0 0 auto;
+    }
+    @media (max-height: 670px) {
+      .permission-visual {
+        min-height: 105px;
+      }
+      .permission-map-mark {
+        width: 54px;
+        height: 54px;
+        border-radius: 18px;
+      }
+      .permission-map-mark svg {
+        width: 29px;
+        height: 29px;
+      }
+      .permission-copy {
+        padding: 17px 10px 6px;
+      }
+      .permission-intro {
+        margin-top: 9px;
+      }
+      .permission-features {
+        margin-top: 12px;
+      }
+      .permission-feature {
+        min-height: 54px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+      }
+      .permission-buttons {
+        margin-top: 13px;
+      }
+      .permission-btn {
+        min-height: 46px;
+      }
+      .permission-privacy {
+        margin-top: 8px;
+      }
+    }
+    /* Custom CSS for POI markers to ensure they're clickable */
+    .custom-poi-marker {
+      z-index: 1000 !important;
+      pointer-events: auto !important;
+      cursor: pointer !important;
+      transition: opacity 220ms ease;
+    }
+    #map.is-tour-active .custom-poi-marker {
+      opacity: 0.38 !important;
+    }
+    .leaflet-control-zoom a {
+      display: grid;
+      place-items: center;
+      width: 44px !important;
+      height: 44px !important;
+      line-height: 44px !important;
+      font-size: 22px !important;
+    }
+    .leaflet-control-zoom {
+      border: 0 !important;
+      box-shadow: 0 5px 18px rgba(22, 54, 43, 0.18) !important;
+    }
+    .leaflet-control-zoom-in {
+      border-radius: 13px 13px 0 0 !important;
+    }
+    .leaflet-control-zoom-out {
+      border-radius: 0 0 13px 13px !important;
+    }
+    .leaflet-popup-close-button {
+      display: grid !important;
+      place-items: center;
+      width: 44px !important;
+      height: 44px !important;
+      padding: 0 !important;
+      font-size: 22px !important;
+    }
+    .poi-pin {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 46px;
+      height: 46px;
+      box-sizing: border-box;
+      background: #ffffff;
+      border: 2px solid var(--marker-accent, #3c8f72);
+      border-radius: 15px;
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 5px 14px rgba(22, 54, 43, 0.2);
+      color: #173f33;
+      animation: fadeInScale 0.45s ease-out;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .poi-pin:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0 0 2px white, 0 8px 18px rgba(22, 54, 43, 0.25);
+    }
+    .poi-glyph {
+      font-size: 19px;
+      line-height: 1;
+      transform: translateY(-1px);
+    }
+    .custom-poi-marker.is-selected .poi-pin {
+      transform: translateY(-3px) scale(1.08);
+      box-shadow: 0 0 0 3px white, 0 10px 24px rgba(22, 54, 43, 0.3);
+    }
+    .poi-sheet-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 1400;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background: rgba(12, 32, 25, 0);
+      pointer-events: none;
+      transition: background-color 280ms ease;
+    }
+    .poi-sheet-layer.is-open {
+      background: rgba(12, 32, 25, 0.2);
+      pointer-events: auto;
+    }
+    .poi-sheet {
+      width: 100%;
+      max-height: min(70dvh, 620px);
+      box-sizing: border-box;
+      background: rgba(250, 252, 251, 0.98);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      border-radius: 26px 26px 0 0;
+      box-shadow: 0 -12px 40px rgba(20, 54, 43, 0.18);
+      color: #173f33;
+      overflow: hidden;
+    }
+    .poi-sheet-handle {
+      width: 42px;
+      height: 5px;
+      margin: 9px auto 4px;
+      background: #cbd8d2;
+      border-radius: 999px;
+    }
+    .poi-sheet-header {
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr) 44px;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 18px 14px;
+      border-bottom: 1px solid #e4ebe7;
+    }
+    .poi-sheet-icon {
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 48px;
+      box-sizing: border-box;
+      background: #ffffff;
+      border: 2px solid var(--sheet-accent, #3c8f72);
+      border-radius: 16px;
+      box-shadow: 0 4px 12px rgba(22, 54, 43, 0.1);
+      font-size: 21px;
+    }
+    .poi-sheet-heading {
+      min-width: 0;
+    }
+    .poi-sheet-label {
+      margin: 0 0 3px;
+      color: #6b8178;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+    .poi-sheet-title {
+      margin: 0;
+      color: #163b30;
+      font-size: 20px;
+      line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+    .poi-sheet-close {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #edf3f0;
+      border: 0;
+      border-radius: 14px;
+      color: #31594c;
+      cursor: pointer;
+      transition: background-color 180ms ease, transform 180ms ease;
+    }
+    .poi-sheet-close:hover {
+      background: #e1ebe6;
+    }
+    .poi-sheet-close:active {
+      transform: scale(0.95);
+    }
+    .poi-sheet-close svg {
+      width: 20px;
+      height: 20px;
+    }
+    .poi-sheet-body {
+      max-height: calc(min(70dvh, 620px) - 90px);
+      box-sizing: border-box;
+      padding: 18px 18px calc(22px + env(safe-area-inset-bottom));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scroll-padding-bottom: calc(22px + env(safe-area-inset-bottom));
+      -webkit-overflow-scrolling: touch;
+    }
+    .poi-sheet-content {
+      color: #294b40;
+      font-size: 15px;
+      line-height: 1.55;
+    }
+    .poi-hero {
+      position: relative;
+      margin: 0 0 16px;
+      overflow: hidden;
+      border-radius: 20px;
+      background: #e7efeb;
+      box-shadow: 0 8px 24px rgba(22, 54, 43, 0.13);
+    }
+    .poi-hero img {
+      display: block;
+      width: 100%;
+      height: clamp(170px, 27vh, 230px);
+      object-fit: cover;
+    }
+    .poi-description-card {
+      padding: 17px;
+      background: #f0f5f2;
+      border: 1px solid #e0ebe5;
+      border-radius: 18px;
+      color: #294b40;
+    }
+    .poi-description-card p {
+      margin: 0;
+    }
+    .poi-description-card p + p {
+      margin-top: 12px;
+    }
+    .poi-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 16px 0 0;
+    }
+    .poi-meta-item {
+      display: inline-flex;
+      align-items: center;
+      min-height: 32px;
+      padding: 0 11px;
+      background: #e7f0eb;
+      border: 1px solid #dce9e2;
+      border-radius: 999px;
+      color: #47695d;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .poi-sheet-actions {
+      display: grid;
+      grid-template-columns: 1fr;
+      margin-top: 16px;
+    }
+    .poi-directions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 48px;
+      box-sizing: border-box;
+      padding: 0 18px;
+      background: #123f32;
+      border: 0;
+      border-radius: 16px;
+      color: #ffffff;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+      box-shadow: 0 7px 20px rgba(18, 63, 50, 0.2);
+      transition: transform 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+    }
+    .poi-directions:hover {
+      background: #0c3429;
+      box-shadow: 0 9px 24px rgba(18, 63, 50, 0.26);
+      transform: translateY(-1px);
+    }
+    .poi-directions:active {
+      transform: scale(0.98);
+    }
+    .poi-directions svg {
+      width: 18px;
+      height: 18px;
+    }
+    .poi-directions.is-active {
+      background: #e2eee8;
+      color: #245343;
+      box-shadow: none;
+    }
+    .poi-sheet-distance {
+      display: none;
+      width: fit-content;
+      margin: 16px 0 0;
+      padding: 7px 11px;
+      background: #e6f1eb;
+      border-radius: 999px;
+      color: #315e4f;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .poi-sheet-distance.has-distance {
+      display: block;
+    }
+    @media (min-width: 700px) {
+      .poi-sheet {
+        width: min(520px, calc(100% - 32px));
+        margin-bottom: 16px;
+        border-radius: 26px;
+        box-shadow: 0 18px 60px rgba(20, 54, 43, 0.24);
+      }
+    }
+    .t-panel-slide {
+      transform: translateY(var(--panel-translate-y));
+      opacity: 0;
+      filter: blur(var(--panel-blur));
+      pointer-events: none;
+      transition:
+        transform var(--panel-close-dur) var(--panel-ease),
+        opacity   var(--panel-close-dur) var(--panel-ease),
+        filter    var(--panel-close-dur) var(--panel-ease);
+      will-change: transform, opacity, filter;
+    }
+    .t-panel-slide[data-open="true"] {
+      transform: translateY(0);
+      opacity: 1;
+      filter: blur(0);
+      pointer-events: auto;
+      transition:
+        transform var(--panel-open-dur) var(--panel-ease),
+        opacity   var(--panel-open-dur) var(--panel-ease),
+        filter    var(--panel-open-dur) var(--panel-ease);
+    }
+    .t-stagger-line {
+      display: block;
+      opacity: 0;
+      transform: translateY(var(--stagger-distance));
+      filter: blur(var(--stagger-blur));
+      transition:
+        opacity   var(--stagger-dur) var(--stagger-ease),
+        transform var(--stagger-dur) var(--stagger-ease),
+        filter    var(--stagger-dur) var(--stagger-ease);
+      will-change: transform, opacity, filter;
+    }
+    .t-stagger-line--2 { transition-delay: var(--stagger-stagger); }
+    .t-stagger-line--3 { transition-delay: calc(var(--stagger-stagger) * 2); }
+    .t-stagger-line--4 { transition-delay: calc(var(--stagger-stagger) * 3); }
+    .t-stagger-line--5 { transition-delay: calc(var(--stagger-stagger) * 4); }
+    .t-stagger.is-shown .t-stagger-line {
+      opacity: 1;
+      transform: translateY(0);
+      filter: blur(0);
+    }
+    .t-stagger.is-hiding .t-stagger-line {
+      opacity: 0;
+      transform: translateY(0);
+      filter: blur(0);
+      transition:
+        opacity 200ms ease,
+        transform 0s linear,
+        filter 0s linear;
+      transition-delay: 0s;
+    }
+    .poi-sheet-distance:not(.has-distance) {
+      display: none;
+    }
+    .t-modal {
+      transform-origin: center;
+      transform: scale(var(--modal-scale));
+      opacity: 0;
+      pointer-events: none;
+      transition:
+        transform var(--modal-open-dur) var(--modal-ease),
+        opacity   var(--modal-open-dur) var(--modal-ease);
+      will-change: transform, opacity;
+    }
+    .t-modal.is-open {
+      transform: scale(1);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .t-modal.is-closing {
+      transform: scale(var(--modal-scale-close));
+      opacity: 0;
+      pointer-events: none;
+      transition:
+        transform var(--modal-close-dur) var(--modal-ease),
+        opacity   var(--modal-close-dur) var(--modal-ease);
+    }
+    .t-icon-swap {
+      position: relative;
+      display: inline-grid;
+    }
+    .t-icon-swap .t-icon {
+      grid-area: 1 / 1;
+      transition:
+        opacity   var(--icon-swap-dur) var(--icon-swap-ease),
+        filter    var(--icon-swap-dur) var(--icon-swap-ease),
+        transform var(--icon-swap-dur) var(--icon-swap-ease);
+      will-change: opacity, filter, transform;
+    }
+    .t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
+    .t-icon-swap[data-state="b"] .t-icon[data-icon="b"] {
+      opacity: 1;
+      filter: blur(0);
+      transform: scale(1);
+    }
+    .t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
+    .t-icon-swap[data-state="b"] .t-icon[data-icon="a"] {
+      opacity: 0;
+      filter: blur(var(--icon-swap-blur));
+      transform: scale(var(--icon-swap-start-scale));
+    }
+    /* User location marker with lower z-index and smaller click area */
+    .user-location-marker {
+      z-index: 500 !important;
+      display: grid !important;
+      place-items: center;
+      pointer-events: auto !important;
+    }
+    .user-location-dot {
+      position: relative;
+      width: 16px;
+      height: 16px;
+      box-sizing: border-box;
+      background: #1477e3;
+      border: 3px solid white;
+      border-radius: 50%;
+      box-shadow: 0 2px 8px rgba(20, 119, 227, 0.45);
+    }
+    .user-location-dot::after {
+      content: "";
+      position: absolute;
+      inset: -8px;
+      border: 2px solid rgba(20, 119, 227, 0.32);
+      border-radius: 50%;
+      animation: ripple 2s infinite;
+    }
+    @keyframes pulse {
+      0% { transform: scale(1); box-shadow: 0 8px 24px rgba(18, 63, 50, 0.24); }
+      50% { transform: scale(1.04); box-shadow: 0 12px 30px rgba(18, 63, 50, 0.36); }
+      100% { transform: scale(1); box-shadow: 0 8px 24px rgba(18, 63, 50, 0.24); }
+    }
+    @keyframes bounce {
+      0%, 20%, 60%, 100% { transform: translateY(0) scale(1); }
+      40% { transform: translateY(-15px) scale(1.1); }
+      80% { transform: translateY(-8px) scale(1.05); }
+    }
+    @keyframes slideInUp {
+      from {
+        opacity: 0;
+        transform: translateY(30px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    @keyframes fadeInScale {
+      from {
+        opacity: 0;
+        transform: scale(0.8);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+    @keyframes ripple {
+      0% {
+        transform: scale(0);
+        opacity: 1;
+      }
+      100% {
+        transform: scale(4);
+        opacity: 0;
+      }
+    }
+    @keyframes locationSpin {
+      to { transform: rotate(360deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .t-panel-slide { transition: none !important; }
+      .t-stagger-line { transition: none !important; }
+      .t-modal { transition: none !important; }
+      .t-icon-swap .t-icon { transition: none !important; }
+      .poi-sheet-layer { transition: none !important; }
+      .location-button .location-spinner { animation: none; }
+      .route-banner { transition: none !important; }
+      .custom-poi-marker { transition: none !important; }
+    }
+</style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="status" class="status-overlay" style="display: none;"></div>
+  <button id="locationBtn" class="location-button" title="Find my location" aria-label="Find my location">
+    <span id="locationIconSwap" class="t-icon-swap" data-state="a" aria-hidden="true">
+      <svg class="t-icon" data-icon="a" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
+        <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <svg class="t-icon location-spinner" data-icon="b" viewBox="0 0 24 24" fill="none">
+        <path d="M20 12a8 8 0 1 1-2.34-5.66" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </span>
+  </button>
+  <button id="tourBtn" class="tour-button" title="Start park tour" aria-label="Start full park tour">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M5 18.5V7.7c0-.7.4-1.3 1-1.6l4-2c.6-.3 1.3-.3 1.9 0l3.2 1.6c.6.3 1.3.3 1.9 0l2-1v10.8c0 .7-.4 1.3-1 1.6l-4 2c-.6.3-1.3.3-1.9 0l-3.2-1.6c-.6-.3-1.3-.3-1.9 0l-2 1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M9 5v12.5M15 6.2v12.3" stroke="currentColor" stroke-width="1.8"/>
+    </svg>
+  </button>
+  <div id="routeBanner" class="route-banner" hidden>
+    <div>
+      <p id="routeBannerTitle" class="route-banner-title"></p>
+      <p id="routeBannerMeta" class="route-banner-meta"></p>
+    </div>
+    <button id="routeStop" class="route-stop" type="button" aria-label="Stop route">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </button>
+  </div>
+
+  <div id="poiSheetLayer" class="poi-sheet-layer" aria-hidden="true">
+    <section id="poiSheet" class="poi-sheet t-panel-slide" data-open="false" role="dialog" aria-modal="true" aria-labelledby="poiSheetTitle" inert>
+      <div class="poi-sheet-handle" aria-hidden="true"></div>
+      <header class="poi-sheet-header">
+        <div id="poiSheetIcon" class="poi-sheet-icon" aria-hidden="true"></div>
+        <div id="poiSheetHeading" class="poi-sheet-heading t-stagger">
+          <p class="poi-sheet-label t-stagger-line t-stagger-line--1">Spot in the park</p>
+          <h2 id="poiSheetTitle" class="poi-sheet-title t-stagger-line t-stagger-line--2"></h2>
+        </div>
+        <button id="poiSheetClose" class="poi-sheet-close" type="button" aria-label="Close details">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </header>
+      <div id="poiSheetBody" class="poi-sheet-body t-stagger">
+        <div id="poiSheetContent" class="poi-sheet-content t-stagger-line t-stagger-line--1"></div>
+        <div id="poiSheetDetails" class="t-stagger-line t-stagger-line--2">
+          <div id="poiSheetMeta" class="poi-meta"></div>
+          <p id="poiSheetDistance" class="poi-sheet-distance"></p>
+          <div class="poi-sheet-actions">
+            <button id="poiDirections" class="poi-directions" type="button">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M9 18l-5-5 5-5M4 13h10a6 6 0 0 1 6 6v1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span id="poiDirectionsLabel">Show route in the park</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  
+  <div id="permissionOverlay" class="permission-overlay">
+    <div class="permission-dialog t-modal is-open" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+      <div class="permission-visual" aria-hidden="true">
+        <div class="permission-map-mark">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M12 21s6-5.1 6-11a6 6 0 1 0-12 0c0 5.9 6 11 6 11Z" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 14c2.3-1.3 3.5-3.1 3.5-5.5-2.7 0-4.5 1.3-5.3 3.8M12 14c-1.9-.5-3-1.6-3.5-3.4 1.1-.2 2.2 0 3.1.6M12 14v2.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <span class="permission-visual-label">Demo park · Amsterdam</span>
+      </div>
+      <div class="permission-copy t-stagger is-shown">
+        <p class="permission-eyebrow t-stagger-line t-stagger-line--1">ParkScout</p>
+        <h1 id="welcomeTitle" class="t-stagger-line t-stagger-line--2">Explore the park at your own pace.</h1>
+        <p class="permission-intro t-stagger-line t-stagger-line--3">Find gardens, stories and walking routes on one clear map.</p>
+        <div class="permission-features t-stagger-line t-stagger-line--4" aria-label="Features">
+          <div class="permission-feature">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18l-5-5 5-5M4 13h10a6 6 0 0 1 6 6v1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Smart routes
+          </div>
+          <div class="permission-feature">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21s6-5.1 6-11a6 6 0 1 0-12 0c0 5.9 6 11 6 11Z" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="10" r="2" fill="currentColor"/></svg>
+            20 places
+          </div>
+          <div class="permission-feature">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2"/><path d="M15 9l-2 4-4 2 2-4 4-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            Live location
+          </div>
+        </div>
+        <div class="permission-buttons t-stagger-line t-stagger-line--5">
+          <button id="allowLocation" class="permission-btn permission-btn-primary">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <span id="allowLocationLabel">Use my location</span>
+          </button>
+          <button id="skipLocation" class="permission-btn permission-btn-secondary">Browse the map first</button>
+        </div>
+        <p class="permission-privacy t-stagger-line t-stagger-line--5">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          Your location stays private on this device.
+        </p>
+      </div>
+    </div>
+  </div>
+  
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    // Initialize map. The park view is applied after the POIs define its bounds.
+    const parkFallbackZoom = window.innerWidth <= 340 ? 16 : 17;
+    const map = L.map('map', {
+      minZoom: parkFallbackZoom,
+      maxZoom: 20,
+      maxBoundsViscosity: 0.9
+    });
+    
+    // Use OpenStreetMap tiles
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 20,
+      maxNativeZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+
+    const pointsOfInterest = [
+      { name: "Wood Chip Yard", lat: 52.341595087949074, lng: 4.814525553513657, content: "<p>Pruned branches and fallen trees are chipped right here and returned to the park as mulch for paths and borders. Closed-loop recycling with zero transport — and a chemical-free way to keep weeds down.</p>", icon: "🍂" },
+      { name: "Front Garden", lat: 52.341721267838466, lng: 4.8149922578309035, content: "<img src='images/flower-garden.jpg'><p>A layered show border of hostas, hydrangeas and succulents.</p>", icon: "🌸" },
+      { name: "Tea Garden", lat: 52.34153773333265, lng: 4.814874240661104, content: "<p>A quiet corner behind a dry-stacked stone wall, planted with several varieties of mint.</p>", icon: "🌸" },
+      { name: "Adventure Island", lat: 52.341341088376275, lng: 4.815316805099873, content: "<p>An island for young explorers, growing firethorn, elderberry and — watch out! — nettles. Elderflower and elderberries are traditionally used for cordial, juice and jam. Let your imagination run wild and see what the island has to offer.</p>", icon: "🧭" },
+      { name: "Spring Bulb Bank", lat: 52.340864220714245, lng: 4.815949806418828, content: "<p>A bank of early-flowering spring bulbs.</p>", icon: "🌸" },
+      { name: "Old Orchard", lat: 52.34082489119456, lng: 4.816215345129894, content: "<img src='images/orchard.jpg'><p>Heritage fruit trees and berry bushes.</p>", icon: "🌳" },
+      { name: "Green Waste Point", lat: 52.340977292891125, lng: 4.816239485008372, content: "<p>Collection point for branches and green garden waste.</p>", icon: "♻️" },
+      { name: "Back Garden", lat: 52.339494913342115, lng: 4.816321282597498, content: "<p>Flower-rich borders in changing seasonal colour.</p>", icon: "🌸" },
+      { name: "Bee Hotel", lat: 52.33991091788765, lng: 4.816302316517547, content: "<p>Nesting spot for solitary bees and other helpful insects.</p>", icon: "🐝" },
+      { name: "Kingfisher Path", lat: 52.339775340234674, lng: 4.815189007589665, content: "<p>A shaded path along a butterbur-lined bank — with luck you may spot a kingfisher.</p>", icon: "🌺" },
+      { name: "Dry Stone Wall", lat: 52.33989929937814, lng: 4.813912819937882, content: "<p>Alpine and rock plants growing in a mortar-free stacked wall.</p>", icon: "🪨" },
+      { name: "Herb Mound Garden", lat: 52.34046835439793, lng: 4.813916009637113, content: "<p>Hügel beds: raised mounds built on a core of logs, filled with plant material and topped with soil. The slowly rotting wood feeds the bed, holds water longer and warms up faster in spring — the park has several, from a fern mound to a wildflower mound.</p>", icon: "🌸" },
+      { name: "Butterfly Garden", lat: 52.34068662012831, lng: 4.813938337548968, content: "<p>Herbs, heather and butterfly bushes chosen for pollinators.</p>", icon: "🌸" },
+      { name: "Duck Pond", lat: 52.340540460160184, lng: 4.813086687196797, content: "<img src='images/duck-pond.jpg'><p>A pond with a floating nesting island for ducks.</p>", icon: "🦆" },
+      { name: "Beehives", lat: 52.34141113898449, lng: 4.812828907531149, content: "<p>Working beehives — please keep a respectful distance.</p>", icon: "🐝" },
+      { name: "Greenhouse", lat: 52.34143744729638, lng: 4.812950116195502, content: "<p>Seedlings and cuttings are raised here before moving out into the park.</p>", icon: "🍆" },
+      { name: "Pick-Your-Own Orchard", lat: 52.34161770753084, lng: 4.8133695619682, content: "<p>A young fruit-picking orchard planted on hügel beds.</p>", icon: "🌳" },
+      { name: "Reed Bank", lat: 52.34096740528035, lng: 4.8145046614124185, content: "<p>Natural reed margins left unlined, giving waterbirds cover and insects a home.</p>", icon: "🌺" },
+      { name: "Dead Hedge", lat: 52.34157170500532, lng: 4.812716102519713, content: "<p>A habitat wall of stacked branches, buzzing with insects and sheltering small wildlife. The path ends at a little ferry crossing.</p>", icon: "🐞" },
+      { name: "Café Pavilion", lat: 52.34142952151461, lng: 4.813441513659321, content: "<p>☕ The clubhouse café — coffee, tea and a place to rest.</p>", icon: "☕" }
+    ];
+
+    const parkBounds = L.latLngBounds(pointsOfInterest.map(poi => [poi.lat, poi.lng]));
+    const parkViewBounds = parkBounds.pad(0.08);
+    const parkPanBounds = parkBounds.pad(0.45);
+    map.setMaxBounds(parkPanBounds);
+    map.fitBounds(parkViewBounds, {
+      paddingTopLeft: [20, 80],
+      paddingBottomRight: [20, 80],
+      maxZoom: parkFallbackZoom,
+      animate: false
+    });
+
+    // Global variables
+    let userCircle = null;
+    let userMarker = null;
+    let watchId = null;
+    let permissionGranted = false;
+    let centerOnNextFix = false;
+    let lastRouteRefreshPos = null;
+    let statusHideTimer = null;
+
+    // UI Elements
+    const statusDiv = document.getElementById('status');
+    const locationBtn = document.getElementById('locationBtn');
+    const locationIconSwap = document.getElementById('locationIconSwap');
+    const tourBtn = document.getElementById('tourBtn');
+    const routeBanner = document.getElementById('routeBanner');
+    const routeBannerTitle = document.getElementById('routeBannerTitle');
+    const routeBannerMeta = document.getElementById('routeBannerMeta');
+    const routeStop = document.getElementById('routeStop');
+    const permissionOverlay = document.getElementById('permissionOverlay');
+    const permissionDialog = permissionOverlay.querySelector('.permission-dialog');
+    const allowLocationBtn = document.getElementById('allowLocation');
+    const allowLocationLabel = document.getElementById('allowLocationLabel');
+    const skipLocationBtn = document.getElementById('skipLocation');
+    const poiSheetLayer = document.getElementById('poiSheetLayer');
+    const poiSheet = document.getElementById('poiSheet');
+    const poiSheetIcon = document.getElementById('poiSheetIcon');
+    const poiSheetTitle = document.getElementById('poiSheetTitle');
+    const poiSheetContent = document.getElementById('poiSheetContent');
+    const poiSheetMeta = document.getElementById('poiSheetMeta');
+    const poiSheetDistance = document.getElementById('poiSheetDistance');
+    const poiDirections = document.getElementById('poiDirections');
+    const poiDirectionsLabel = document.getElementById('poiDirectionsLabel');
+    const poiSheetClose = document.getElementById('poiSheetClose');
+    const poiSheetHeading = document.getElementById('poiSheetHeading');
+    const poiSheetBody = document.getElementById('poiSheetBody');
+    let activePoiIndex = null;
+    let activeRoutePoiIndex = null;
+    let activeTour = false;
+    let currentUserPosition = null;
+    let routeLayers = [];
+    let routeGraphPromise = null;
+    function loadRouteGraph() {
+      if (!routeGraphPromise) {
+        routeGraphPromise = fetch('park-paths.json')
+          .then(response => {
+            if (!response.ok) throw new Error('Park paths could not be loaded.');
+            return response.json();
+          })
+          .then(buildRouteGraph);
+        // Clear the cache on failure so the next user action retries the fetch
+        routeGraphPromise.catch(() => { routeGraphPromise = null; });
+      }
+      return routeGraphPromise;
+    }
+
+    // Create markers with custom icons
+    const markerAccents = ['#dc6b42', '#e88a9a', '#5f9f78', '#d9a441', '#4f91a8', '#8a78b8'];
+
+    const markers = pointsOfInterest.map((poi, index) => {
+      const customIcon = L.divIcon({
+        html: `<div class="poi-pin" style="--marker-accent: ${markerAccents[index % markerAccents.length]}"><span class="poi-glyph">${poi.icon}</span></div>`,
+        className: 'custom-poi-marker', iconSize: [46, 46], iconAnchor: [23, 23]
+      });
+      const marker = L.marker([poi.lat, poi.lng], {
+        icon: customIcon,
+        bubblingMouseEvents: false
+      }).addTo(map);
+      marker.on('click', () => openPoiSheet(index));
+      return marker;
+    });
+
+    function updateSelectedMarker() {
+      markers.forEach((marker, index) => {
+        marker.getElement()?.classList.toggle(
+          'is-selected',
+          index === activePoiIndex || index === activeRoutePoiIndex
+        );
+      });
+    }
+
+    function showStagger(block) {
+      block.classList.remove('is-hiding');
+      block.classList.remove('is-shown');
+      void block.offsetHeight;
+      block.classList.add('is-shown');
+    }
+
+    function hideStagger(block) {
+      block.classList.add('is-hiding');
+      block.classList.remove('is-shown');
+      setTimeout(() => block.classList.remove('is-hiding'), 200);
+    }
+
+    function getPoiCategory(poi) {
+      const categories = {
+        '🍂': 'Sustainability',
+        '🌸': 'Flowers & plants',
+        '🧭': 'Adventure',
+        '🌳': 'Trees & orchard',
+        '♻️': 'Recycling',
+        '🐝': 'Bees & insects',
+        '🌺': 'Nature & water',
+        '🪨': 'Rock garden',
+        '🦆': 'Water & wildlife',
+        '🍆': 'Growing',
+        '🐞': 'Biodiversity',
+        '☕': 'Amenities'
+      };
+      return categories[poi.icon] || 'Spot in the park';
+    }
+
+    function renderPoiContent(poi, index) {
+      const source = document.createElement('template');
+      source.innerHTML = poi.content;
+      const sourceImage = source.content.querySelector('img');
+      const paragraphs = [...source.content.querySelectorAll('p')]
+        .map(paragraph => paragraph.textContent.trim().replace(/([.!?])(?=[A-ZÀ-ÖØ-Þ])/g, '$1 '))
+        .filter(Boolean);
+
+      poiSheetContent.replaceChildren();
+
+      if (sourceImage?.src) {
+        const figure = document.createElement('figure');
+        figure.className = 'poi-hero';
+        const image = document.createElement('img');
+        image.src = sourceImage.src;
+        image.alt = poi.name;
+        image.loading = 'lazy';
+        figure.append(image);
+        poiSheetContent.append(figure);
+      }
+
+      const description = document.createElement('article');
+      description.className = 'poi-description-card';
+      const descriptionParagraphs = paragraphs.length ? paragraphs : ['A special spot in the park.'];
+      descriptionParagraphs.forEach(text => {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = text;
+        description.append(paragraph);
+      });
+      poiSheetContent.append(description);
+
+      poiSheetMeta.replaceChildren();
+      [getPoiCategory(poi), 'Demo Park'].forEach(text => {
+        const item = document.createElement('span');
+        item.className = 'poi-meta-item';
+        item.textContent = text;
+        poiSheetMeta.append(item);
+      });
+      const routeIsActive = activeRoutePoiIndex === index;
+      poiDirections.dataset.poiIndex = index;
+      poiDirections.classList.toggle('is-active', routeIsActive);
+      poiDirectionsLabel.textContent = routeIsActive ? 'Hide route' : 'Show route in the park';
+      poiDirections.setAttribute(
+        'aria-label',
+        routeIsActive ? `Hide route to ${poi.name}` : `Show route to ${poi.name}`
+      );
+    }
+
+    function openPoiSheet(index) {
+      const poi = pointsOfInterest[index];
+      if (!poi) return;
+
+      activePoiIndex = index;
+      poiSheet.style.setProperty('--sheet-accent', markerAccents[index % markerAccents.length]);
+      poiSheetIcon.textContent = poi.icon;
+      poiSheetTitle.textContent = poi.name;
+      renderPoiContent(poi, index);
+      poiSheetDistance.textContent = poi.distanceText || '';
+      poiSheetDistance.classList.toggle('has-distance', Boolean(poi.distanceText));
+      poiSheetBody.scrollTop = 0;
+      poiSheet.removeAttribute('inert');
+      poiSheet.setAttribute('data-open', 'true');
+      poiSheetLayer.classList.add('is-open');
+      poiSheetLayer.setAttribute('aria-hidden', 'false');
+      updateSelectedMarker();
+      showStagger(poiSheetHeading);
+      showStagger(poiSheetBody);
+      poiSheetClose.focus({ preventScroll: true });
+    }
+
+    function closePoiSheet() {
+      if (!poiSheetLayer.classList.contains('is-open')) return;
+
+      const closingMarker = activePoiIndex === null ? null : markers[activePoiIndex].getElement();
+      hideStagger(poiSheetHeading);
+      hideStagger(poiSheetBody);
+      poiSheet.setAttribute('data-open', 'false');
+      poiSheetLayer.classList.remove('is-open');
+      poiSheetLayer.setAttribute('aria-hidden', 'true');
+      closingMarker?.focus({ preventScroll: true });
+      poiSheet.setAttribute('inert', '');
+      activePoiIndex = null;
+      updateSelectedMarker();
+    }
+
+    poiSheetClose.addEventListener('click', closePoiSheet);
+    poiSheetLayer.addEventListener('click', event => {
+      if (event.target === poiSheetLayer) closePoiSheet();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closePoiSheet();
+    });
+    poiDirections.addEventListener('click', () => {
+      const poiIndex = Number(poiDirections.dataset.poiIndex);
+      if (activeRoutePoiIndex === poiIndex) {
+        clearParkRoute();
+        renderPoiContent(pointsOfInterest[poiIndex], poiIndex);
+        return;
+      }
+      drawParkRoute(poiIndex);
+    });
+    routeStop.addEventListener('click', clearParkRoute);
+    tourBtn.addEventListener('click', () => {
+      if (activeTour) {
+        clearParkRoute();
+        return;
+      }
+      drawParkTour();
+    });
+
+    function showStatus(message, type = 'info', duration = 4000) {
+      if (statusHideTimer) { clearTimeout(statusHideTimer); statusHideTimer = null; }
+      statusDiv.textContent = message;
+      statusDiv.className = `status-overlay ${type} show`;
+      statusDiv.style.display = 'block';
+
+      const hide = () => {
+        statusDiv.classList.remove('show');
+        setTimeout(() => { if (!statusDiv.classList.contains('show')) statusDiv.style.display = 'none'; }, 500);
+      };
+      
+      if (type !== 'error') {
+        statusHideTimer = setTimeout(hide, duration);
+      } else {
+        statusDiv.onclick = hide;
+      }
+    }
+
+    function hidePermissionOverlay() {
+      const closeMs = parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--modal-close-dur')
+      ) || 150;
+      permissionDialog.classList.remove('is-open');
+      permissionDialog.classList.add('is-closing');
+      setTimeout(() => {
+        permissionOverlay.style.display = 'none';
+        permissionDialog.classList.remove('is-closing');
+      }, closeMs);
+    }
+
+    function setLocationLoading(isLoading) {
+      locationBtn.classList.toggle('loading', isLoading);
+      locationIconSwap.setAttribute('data-state', isLoading ? 'b' : 'a');
+    }
+
+    function focusPark(options = {}) {
+      map.fitBounds(parkViewBounds, {
+        paddingTopLeft: [20, 80],
+        paddingBottomRight: [20, 80],
+        maxZoom: parkFallbackZoom,
+        animate: true,
+        duration: 0.8,
+        ...options
+      });
+    }
+
+    function routeDistance(a, b) {
+      return map.distance([a.lat, a.lng], [b.lat, b.lng]);
+    }
+
+    function addRouteEdge(graph, fromId, toId, isBridge = false) {
+      if (fromId === toId) return;
+      const from = graph.nodes.get(fromId);
+      const to = graph.nodes.get(toId);
+      if (!from || !to) return;
+      const distance = routeDistance(from, to);
+      from.edges.push({ to: toId, distance, isBridge });
+      to.edges.push({ to: fromId, distance, isBridge });
+    }
+
+    function getRouteComponents(graph) {
+      const visited = new Set();
+      const components = [];
+      graph.nodes.forEach((node, id) => {
+        if (visited.has(id)) return;
+        const component = [];
+        const queue = [id];
+        visited.add(id);
+        while (queue.length) {
+          const current = queue.shift();
+          component.push(current);
+          graph.nodes.get(current).edges.forEach(edge => {
+            if (!visited.has(edge.to)) {
+              visited.add(edge.to);
+              queue.push(edge.to);
+            }
+          });
+        }
+        components.push(component);
+      });
+      return components;
+    }
+
+    function connectRouteComponents(graph) {
+      let components = getRouteComponents(graph);
+      while (components.length > 1) {
+        let best = null;
+        for (let a = 0; a < components.length; a++) {
+          for (let b = a + 1; b < components.length; b++) {
+            components[a].forEach(fromId => {
+              components[b].forEach(toId => {
+                const distance = routeDistance(graph.nodes.get(fromId), graph.nodes.get(toId));
+                if (!best || distance < best.distance) best = { fromId, toId, distance };
+              });
+            });
+          }
+        }
+        if (!best) break;
+        addRouteEdge(graph, best.fromId, best.toId, true);
+        components = getRouteComponents(graph);
+      }
+    }
+
+    function buildRouteGraph(data) {
+      const graph = {
+        nodes: new Map(),
+        entrance: L.latLng(data.entrance[0], data.entrance[1])
+      };
+      data.ways.forEach(way => {
+        way.nodes.forEach(([id, lat, lng]) => {
+          if (!graph.nodes.has(id)) graph.nodes.set(id, { id, lat, lng, edges: [] });
+        });
+        for (let index = 1; index < way.nodes.length; index++) {
+          addRouteEdge(graph, way.nodes[index - 1][0], way.nodes[index][0]);
+        }
+      });
+      connectRouteComponents(graph);
+      return graph;
+    }
+
+    function nearestRouteNode(graph, latLng) {
+      let nearest = null;
+      graph.nodes.forEach(node => {
+        const distance = map.distance(latLng, [node.lat, node.lng]);
+        if (!nearest || distance < nearest.distance) nearest = { id: node.id, distance };
+      });
+      return nearest;
+    }
+
+    function shortestRoute(graph, startId, targetId) {
+      const distances = new Map([[startId, 0]]);
+      const previous = new Map();
+      const unvisited = new Set(graph.nodes.keys());
+
+      while (unvisited.size) {
+        let currentId = null;
+        let currentDistance = Infinity;
+        unvisited.forEach(id => {
+          const distance = distances.get(id) ?? Infinity;
+          if (distance < currentDistance) {
+            currentDistance = distance;
+            currentId = id;
+          }
+        });
+        if (currentId === null || currentId === targetId) break;
+        unvisited.delete(currentId);
+        graph.nodes.get(currentId).edges.forEach(edge => {
+          if (!unvisited.has(edge.to)) return;
+          const nextDistance = currentDistance + edge.distance;
+          if (nextDistance < (distances.get(edge.to) ?? Infinity)) {
+            distances.set(edge.to, nextDistance);
+            previous.set(edge.to, currentId);
+          }
+        });
+      }
+
+      const path = [];
+      let currentId = targetId;
+      while (currentId) {
+        path.unshift(graph.nodes.get(currentId));
+        if (currentId === startId) break;
+        currentId = previous.get(currentId);
+      }
+      return path[0]?.id === startId ? path : [];
+    }
+
+    function pathDistance(path) {
+      return path.slice(1).reduce(
+        (total, node, index) => total + routeDistance(path[index], node),
+        0
+      );
+    }
+
+    function buildTourMatrix(graph, nodeIds) {
+      const matrix = new Map();
+      nodeIds.forEach((fromId, fromIndex) => {
+        nodeIds.slice(fromIndex + 1).forEach(toId => {
+          const path = shortestRoute(graph, fromId, toId);
+          const value = { path, distance: pathDistance(path) };
+          matrix.set(`${fromId}|${toId}`, value);
+          matrix.set(`${toId}|${fromId}`, {
+            path: [...path].reverse(),
+            distance: value.distance
+          });
+        });
+      });
+      return matrix;
+    }
+
+    function tourLeg(matrix, fromId, toId) {
+      if (fromId === toId) return { path: [], distance: 0 };
+      return matrix.get(`${fromId}|${toId}`) || { path: [], distance: Infinity };
+    }
+
+    function tourOrderDistance(order, startId, matrix) {
+      const loop = [startId, ...order, startId];
+      return loop.slice(1).reduce(
+        (total, nodeId, index) => total + tourLeg(matrix, loop[index], nodeId).distance,
+        0
+      );
+    }
+
+    function optimizeTourOrder(stopNodeIds, startId, matrix) {
+      const remaining = new Set(stopNodeIds);
+      const order = [];
+      let currentId = startId;
+      while (remaining.size) {
+        let nearestId = null;
+        let nearestDistance = Infinity;
+        remaining.forEach(nodeId => {
+          const distance = tourLeg(matrix, currentId, nodeId).distance;
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearestId = nodeId;
+          }
+        });
+        if (nearestId === null) break;
+        order.push(nearestId);
+        remaining.delete(nearestId);
+        currentId = nearestId;
+      }
+
+      let improved = true;
+      while (improved) {
+        improved = false;
+        const currentDistance = tourOrderDistance(order, startId, matrix);
+        for (let start = 0; start < order.length - 1 && !improved; start++) {
+          for (let end = start + 1; end < order.length; end++) {
+            const candidate = [
+              ...order.slice(0, start),
+              ...order.slice(start, end + 1).reverse(),
+              ...order.slice(end + 1)
+            ];
+            if (tourOrderDistance(candidate, startId, matrix) + 0.5 < currentDistance) {
+              order.splice(0, order.length, ...candidate);
+              improved = true;
+              break;
+            }
+          }
+        }
+      }
+      return order;
+    }
+
+    function showRouteBanner(poi, distance, sourceLabel) {
+      const minutes = Math.max(1, Math.ceil(distance / 75));
+      routeBannerTitle.textContent = `Route to ${poi.name}`;
+      routeBannerMeta.textContent = `${sourceLabel} • ${Math.round(distance)} m • ±${minutes} min walk`;
+      routeBanner.hidden = false;
+      requestAnimationFrame(() => routeBanner.classList.add('is-visible'));
+    }
+
+    function showTourBanner(distance, stopCount, sourceLabel) {
+      const minutes = Math.max(1, Math.ceil(distance / 75));
+      routeBannerTitle.textContent = 'Full park tour';
+      routeBannerMeta.textContent = `${sourceLabel} • ${stopCount} stops • ${Math.round(distance)} m • ±${minutes} min`;
+      routeBanner.hidden = false;
+      requestAnimationFrame(() => routeBanner.classList.add('is-visible'));
+    }
+
+    function clearParkRoute() {
+      routeLayers.forEach(layer => map.removeLayer(layer));
+      routeLayers = [];
+      activeRoutePoiIndex = null;
+      activeTour = false;
+      map.getContainer().classList.remove('is-tour-active');
+      tourBtn.classList.remove('is-active');
+      tourBtn.setAttribute('aria-label', 'Start full park tour');
+      tourBtn.title = 'Start park tour';
+      routeBanner.classList.remove('is-visible');
+      setTimeout(() => {
+        if (!routeBanner.classList.contains('is-visible')) routeBanner.hidden = true;
+      }, 250);
+      updateSelectedMarker();
+    }
+
+    async function drawParkTour({ fit = true, closeSheet = true } = {}) {
+      try {
+        const graph = await loadRouteGraph();
+        const userIsInPark = currentUserPosition && parkPanBounds.contains(currentUserPosition);
+        const source = userIsInPark ? currentUserPosition : graph.entrance;
+        const sourceLabel = userIsInPark ? 'From your location' : 'From the entrance';
+        const startNode = nearestRouteNode(graph, source);
+        const stopsByNode = new Map();
+
+        pointsOfInterest.forEach((poi, index) => {
+          const nearest = nearestRouteNode(graph, L.latLng(poi.lat, poi.lng));
+          if (!stopsByNode.has(nearest.id)) stopsByNode.set(nearest.id, []);
+          stopsByNode.get(nearest.id).push(index);
+        });
+
+        const stopNodeIds = [...stopsByNode.keys()].filter(id => id !== startNode.id);
+        const matrix = buildTourMatrix(graph, [startNode.id, ...stopNodeIds]);
+        const orderedNodeIds = optimizeTourOrder(stopNodeIds, startNode.id, matrix);
+        const orderedPoiIndices = orderedNodeIds.flatMap(nodeId => stopsByNode.get(nodeId));
+        if (stopsByNode.has(startNode.id)) orderedPoiIndices.push(...stopsByNode.get(startNode.id));
+
+        const routeCoordinates = [source];
+        const loopNodeIds = [startNode.id, ...orderedNodeIds, startNode.id];
+        loopNodeIds.slice(1).forEach((nodeId, index) => {
+          const leg = tourLeg(matrix, loopNodeIds[index], nodeId);
+          leg.path.forEach((node, pathIndex) => {
+            // Keep the whole first leg; for later legs skip the duplicated junction vertex
+            if (index === 0 || pathIndex > 0) routeCoordinates.push(L.latLng(node.lat, node.lng));
+          });
+        });
+        routeCoordinates.push(source);
+
+        clearParkRoute();
+        const casing = L.polyline(routeCoordinates, {
+          color: '#ffffff',
+          weight: 10,
+          opacity: 0.92,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(map);
+        const route = L.polyline(routeCoordinates, {
+          color: '#147a5a',
+          weight: 6,
+          opacity: 1,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(map);
+        const startMarker = L.circleMarker(source, {
+          radius: 7,
+          color: '#ffffff',
+          weight: 3,
+          fillColor: '#123f32',
+          fillOpacity: 1,
+          interactive: false
+        }).addTo(map);
+        const stopMarkers = orderedPoiIndices.map((poiIndex, orderIndex) => {
+          const poi = pointsOfInterest[poiIndex];
+          return L.marker([poi.lat, poi.lng], {
+            icon: L.divIcon({
+              html: `<div class="tour-stop-marker">${orderIndex + 1}</div>`,
+              className: '',
+              iconSize: [24, 24],
+              iconAnchor: [12, 12]
+            }),
+            interactive: false,
+            zIndexOffset: 1300
+          }).addTo(map);
+        });
+        routeLayers = [casing, route, startMarker, ...stopMarkers];
+        activeTour = true;
+        map.getContainer().classList.add('is-tour-active');
+        tourBtn.classList.add('is-active');
+        tourBtn.setAttribute('aria-label', 'Stop full park tour');
+        tourBtn.title = 'Stop park tour';
+
+        const totalDistance = routeCoordinates.slice(1).reduce(
+          (total, coordinate, coordinateIndex) =>
+            total + map.distance(routeCoordinates[coordinateIndex], coordinate),
+          0
+        );
+        showTourBanner(totalDistance, pointsOfInterest.length, sourceLabel);
+        if (closeSheet) closePoiSheet();
+        if (fit) {
+          map.fitBounds(route.getBounds(), {
+            paddingTopLeft: [50, 80],
+            paddingBottomRight: [50, 150],
+            maxZoom: 18,
+            animate: true,
+            duration: 0.8
+          });
+        }
+      } catch (error) {
+        console.error('Tour error:', error);
+        showStatus('The park tour could not be built. Please try again.', 'error');
+      }
+    }
+
+    async function drawParkRoute(index, { fit = true, closeSheet = true } = {}) {
+      const poi = pointsOfInterest[index];
+      if (!poi) return;
+      try {
+        const graph = await loadRouteGraph();
+        const userIsInPark = currentUserPosition && parkPanBounds.contains(currentUserPosition);
+        const source = userIsInPark ? currentUserPosition : graph.entrance;
+        const sourceLabel = userIsInPark ? 'From your location' : 'From the entrance';
+        const target = L.latLng(poi.lat, poi.lng);
+        const startNode = nearestRouteNode(graph, source);
+        const targetNode = nearestRouteNode(graph, target);
+        const graphPath = shortestRoute(graph, startNode.id, targetNode.id);
+        if (!graphPath.length) throw new Error('No route found.');
+
+        clearParkRoute();
+        const routeCoordinates = [
+          source,
+          ...graphPath.map(node => L.latLng(node.lat, node.lng)),
+          target
+        ];
+        const casing = L.polyline(routeCoordinates, {
+          color: '#ffffff',
+          weight: 10,
+          opacity: 0.92,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(map);
+        const route = L.polyline(routeCoordinates, {
+          color: '#147a5a',
+          weight: 6,
+          opacity: 1,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false
+        }).addTo(map);
+        const startMarker = L.circleMarker(source, {
+          radius: 6,
+          color: '#ffffff',
+          weight: 3,
+          fillColor: '#147a5a',
+          fillOpacity: 1,
+          interactive: false
+        }).addTo(map);
+        routeLayers = [casing, route, startMarker];
+        activeRoutePoiIndex = index;
+        updateSelectedMarker();
+
+        const totalDistance = routeCoordinates.slice(1).reduce(
+          (total, coordinate, coordinateIndex) =>
+            total + map.distance(routeCoordinates[coordinateIndex], coordinate),
+          0
+        );
+        showRouteBanner(poi, totalDistance, sourceLabel);
+        if (closeSheet) closePoiSheet();
+        if (fit) {
+          map.fitBounds(route.getBounds(), {
+            paddingTopLeft: [55, 90],
+            paddingBottomRight: [55, 130],
+            maxZoom: 19,
+            animate: true,
+            duration: 0.8
+          });
+        }
+      } catch (error) {
+        console.error('Route error:', error);
+        showStatus('The route could not be loaded. Please try again.', 'error');
+      }
+    }
+    
+    // --- UPDATED FUNCTION WITH ONE-TIME NOTIFICATION LOGIC ---
+    function updateUserPosition(pos) {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const accuracy = pos.coords.accuracy;
+      currentUserPosition = L.latLng(lat, lng);
+      
+      const userIcon = L.divIcon({
+        html: `<div class="user-location-dot"></div>`,
+        className: 'user-location-marker', iconSize: [44, 44], iconAnchor: [22, 22]
+      });
+      
+      const popupHtml = `<div class='popup-info' style='text-align: center;'><h4>🧭 You are here</h4><p>📍 Accuracy: ±${Math.round(accuracy)}m</p><small>Tap a marker to view a spot.</small></div>`;
+      if (userMarker) {
+        userMarker.setLatLng([lat, lng]);
+        userMarker.setPopupContent(popupHtml);
+      } else {
+        userMarker = L.marker([lat, lng], { icon: userIcon, zIndexOffset: 1000 }).addTo(map);
+        userMarker.bindPopup(popupHtml);
+      }
+      
+      if (userCircle) {
+        userCircle.setLatLng([lat, lng]);
+        userCircle.setRadius(Math.max(10, accuracy));
+      } else {
+        userCircle = L.circle([lat, lng], { radius: Math.max(10, accuracy), color: "#ff6b6b", fillColor: "#ff6b6b", fillOpacity: 0.1, weight: 2, opacity: 0.6, dashArray: '5, 5' }).addTo(map);
+      }
+
+      if (centerOnNextFix) {
+        centerOnNextFix = false;
+        const targetZoom = Math.max(map.getZoom(), 17);
+        map.setView([lat, lng], targetZoom, { animate: true, duration: 1.5, easeLinearity: 0.5 });
+      }
+      
+      pointsOfInterest.forEach((poi, i) => {
+        const distance = map.distance([lat, lng], [poi.lat, poi.lng]);
+        poi.distanceText = distance < 1000 ? `${Math.round(distance)} m away` : `${(distance / 1000).toFixed(1)} km away`;
+      });
+
+      if (activePoiIndex !== null) {
+        poiSheetDistance.textContent = pointsOfInterest[activePoiIndex].distanceText;
+        poiSheetDistance.classList.add('has-distance');
+      }
+      // Refresh an active route only after meaningful movement, without closing the sheet.
+      // An active tour stays as drawn — rebuilding it on every GPS tick is expensive and jarring.
+      if (activeRoutePoiIndex !== null) {
+        const moved = !lastRouteRefreshPos || map.distance(lastRouteRefreshPos, currentUserPosition) > 8;
+        if (moved) {
+          lastRouteRefreshPos = currentUserPosition;
+          drawParkRoute(activeRoutePoiIndex, { fit: false, closeSheet: false });
+        }
+      }
+      
+      setLocationLoading(false);
+    }
+
+    function stopLocationTracking() {
+      if (watchId) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+      if (userMarker) { map.removeLayer(userMarker); userMarker = null; }
+      if (userCircle) { map.removeLayer(userCircle); userCircle = null; }
+      currentUserPosition = null;
+      lastRouteRefreshPos = null;
+    }
+
+    function handleLocationError(error) {
+      setLocationLoading(false);
+      let message = '';
+      switch(error.code) {
+        case error.PERMISSION_DENIED:
+          message = "Location access denied. Enable it in your browser or phone settings.";
+          permissionGranted = false;
+          stopLocationTracking();
+          break;
+        case error.POSITION_UNAVAILABLE:
+          message = "Your current location is unavailable. Try again in a different spot.";
+          break;
+        case error.TIMEOUT:
+          message = "The location request timed out. Check your GPS or internet connection.";
+          break;
+        default:
+          message = "An unknown location error occurred.";
+          break;
+      }
+      console.error("Geolocation error:", error);
+      // Only a denied permission is sticky; timeouts and blips auto-hide so they cannot pile up
+      showStatus(message, error.code === error.PERMISSION_DENIED ? 'error' : 'info');
+    }
+
+    async function checkLocationPermission() {
+      if ('permissions' in navigator) {
+        try {
+          const permission = await navigator.permissions.query({ name: 'geolocation' });
+          return permission.state;
+        } catch (e) {
+          console.warn('Permissions API not fully supported or threw an error.');
+          return 'prompt';
+        }
+      }
+      return 'prompt';
+    }
+    
+    function getLocation() {
+      if (location.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+        showStatus("Location requires a secure HTTPS connection.", 'error');
+        return;
+      }
+      if (!navigator.geolocation) {
+        showStatus("Geolocation is not supported by your browser.", 'error');
+        return;
+      }
+
+      setLocationLoading(true);
+      centerOnNextFix = true;
+      showStatus("🔍 Finding your location...", 'info');
+
+      navigator.geolocation.getCurrentPosition(
+        onLocationSuccess,
+        (error) => {
+          if (error.code === error.PERMISSION_DENIED) {
+            onLocationError(error);
+            return;
+          }
+          console.warn("High accuracy failed. Trying low accuracy.");
+          showStatus("High accuracy failed, retrying with lower accuracy...", 'info');
+          navigator.geolocation.getCurrentPosition(
+            onLocationSuccess,
+            onLocationError,
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+          );
+        },
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
+      );
+    }
+    
+    function onLocationSuccess(position) {
+      permissionGranted = true;
+      hidePermissionOverlay();
+      updateUserPosition(position);
+      startLocationTracking();
+      showStatus("✅ Location found!", 'success');
+      setLocationLoading(false);
+    }
+    
+    function onLocationError(error) {
+      handleLocationError(error);
+      if (error.code === error.PERMISSION_DENIED) {
+        showStatus("Access denied. To use live location, allow access via the compass button.", 'error');
+      }
+    }
+
+    function startLocationTracking() {
+      if (!permissionGranted || !navigator.geolocation) return;
+      if (watchId) navigator.geolocation.clearWatch(watchId);
+
+      watchId = navigator.geolocation.watchPosition(
+        updateUserPosition,
+        handleLocationError,
+        { enableHighAccuracy: true, timeout: 30000, maximumAge: 15000 }
+      );
+    }
+
+    allowLocationBtn.addEventListener('click', () => {
+      hidePermissionOverlay();
+      getLocation();
+    });
+
+    skipLocationBtn.addEventListener('click', () => {
+      hidePermissionOverlay();
+      focusPark();
+      showStatus("Location off. You can enable it any time with the 🧭 button.", 'info');
+    });
+
+    locationBtn.addEventListener('click', getLocation);
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      const permissionStatus = await checkLocationPermission();
+      
+      if (permissionStatus === 'granted') {
+        permissionGranted = true;
+        hidePermissionOverlay();
+        getLocation();
+      } else if (permissionStatus === 'denied') {
+        focusPark();
+        allowLocationBtn.disabled = true;
+        allowLocationLabel.textContent = 'Location blocked in browser';
+      }
+    });
+
+    window.addEventListener('beforeunload', () => {
+      if (watchId) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+    });
+  </script>
+</body>
+</html>
