@@ -1,0 +1,8 @@
+// Deploy to Cloudflare Workers static assets: `npx wrangler deploy`
+{
+  "name": "parkscout",
+  "compatibility_date": "2026-07-01",
+  "assets": {
+    "directory": "."
+  }
+}
